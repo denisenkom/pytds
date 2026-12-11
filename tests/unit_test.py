@@ -1981,3 +1981,96 @@ def test_tds_session_raise_db_exception():
     with pytest.raises(pytds.Error) as ex:
         sess.raise_db_exception()
     assert "Request failed, server didn't send error message" == str(ex.value)
+
+
+@pytest.mark.parametrize(
+    "logical_name,tls_name,expected_server,expected_tls",
+    [
+        (None, None, r"routed.example.com\INST", "routed.example.com"),
+        ("logical.example.com", None, "logical.example.com", "routed.example.com"),
+        (None, "cert.example.com", r"routed.example.com\INST", "cert.example.com"),
+        (
+            "logical.example.com",
+            "cert.example.com",
+            "logical.example.com",
+            "cert.example.com",
+        ),
+    ],
+)
+def test_routing_with_instance(
+    monkeypatch, logical_name, tls_name, expected_server, expected_tls
+):
+    from unittest.mock import MagicMock
+
+    addresses = []
+    logins = []
+
+    def create_connection(address, timeout):
+        addresses.append(address)
+        return MagicMock()
+
+    def tds_socket(**kwargs):
+        login = kwargs["login"]
+        logins.append((login.server_name, login.tls_hostname))
+        sock = MagicMock()
+        sock.mars_enabled = False
+        sock.login.return_value = (
+            {"server": r"routed.example.com\INST", "port": 1444}
+            if len(logins) == 1
+            else None
+        )
+        return sock
+
+    monkeypatch.setattr(pytds.socket, "create_connection", create_connection)
+    monkeypatch.setattr(pytds, "_TdsSocket", tds_socket)
+    monkeypatch.setattr(pytds, "NonMarsConnection", MagicMock())
+    pytds.connect(
+        dsn="initial.example.com",
+        port=1433,
+        user="sa",
+        password="password",
+        disable_connect_retry=True,
+        autocommit=True,
+        logical_server_name=logical_name,
+        tls_hostname=tls_name,
+    )
+    assert addresses == [("initial.example.com", 1433), ("routed.example.com", 1444)]
+    assert logins[-1] == (expected_server, expected_tls)
+
+
+def test_routing_without_instance_preserves_name_defaults(monkeypatch):
+    from unittest.mock import MagicMock
+
+    addresses = []
+    logins = []
+
+    def create_connection(address, timeout):
+        addresses.append(address)
+        return MagicMock()
+
+    def tds_socket(**kwargs):
+        login = kwargs["login"]
+        logins.append((login.server_name, login.tls_hostname))
+        sock = MagicMock()
+        sock.mars_enabled = False
+        sock.login.return_value = (
+            {"server": "routed.example.com", "port": 1444}
+            if len(logins) == 1
+            else None
+        )
+        return sock
+
+    monkeypatch.setattr(pytds.socket, "create_connection", create_connection)
+    monkeypatch.setattr(pytds, "_TdsSocket", tds_socket)
+    monkeypatch.setattr(pytds, "NonMarsConnection", MagicMock())
+    pytds.connect(
+        dsn="initial.example.com",
+        port=1433,
+        user="sa",
+        password="password",
+        disable_connect_retry=True,
+        autocommit=True,
+        logical_server_name="logical.example.com",
+    )
+    assert addresses == [("initial.example.com", 1433), ("routed.example.com", 1444)]
+    assert logins[-1] == ("logical.example.com", "logical.example.com")
