@@ -489,9 +489,14 @@ def _connect(
                     spn=route_spn,
                 )
 
+            routed_host, separator, _ = route["server"].partition("\\")
+            if separator:
+                logical_server_name = logical_server_name or route["server"]
+                tls_hostname = tls_hostname or routed_host
+
             return _connect(
                 login=login,
-                host=route["server"],
+                host=routed_host,
                 logical_server_name=logical_server_name,
                 tls_hostname=tls_hostname,
                 port=route["port"],
